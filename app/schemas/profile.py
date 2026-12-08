@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
@@ -97,6 +98,35 @@ class ProfileDetail(ProfileSummary):
     uploader: str
     current_changelog_md: str | None = None
     check_preview: list[CheckPreview] = []
+    # Hinweise für den Host-Assistenten der Instanz (``profile.connection`` des
+    # ausgelieferten Bundles): welche Zugangsdaten das Gerät braucht und wie man
+    # sie anlegt. Die Instanz zeigt sie schon VOR dem Import — gerade auf einer
+    # frischen Installation, wo noch kein Profil installiert ist.
+    connection: dict[str, Any] | None = None
+
+
+#: Obergrenze für die durchgereichte Anbindung (sie ist eine Handvoll Sätze).
+CONNECTION_MAX_BYTES = 8192
+
+
+def connection_from_bundle(bundle: dict[str, Any] | None) -> dict[str, Any] | None:
+    """``profile.connection`` eines Bundles, oder ``None``.
+
+    Nur ein JSON-Objekt unter der Größengrenze wird durchgereicht. Geprüft und
+    ausgegeben wird es auf der Instanz (``shared/profile_connection.py``, die
+    Oberfläche rendert Klartext, Links nur ``https://``)."""
+    if not isinstance(bundle, dict):
+        return None
+    prof = bundle.get("profile")
+    conn = prof.get("connection") if isinstance(prof, dict) else None
+    if not isinstance(conn, dict) or not conn:
+        return None
+    try:
+        if len(json.dumps(conn)) > CONNECTION_MAX_BYTES:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return conn
 
 
 # Config keys whose VALUE must never be shown (credentials etc.) — redacted.

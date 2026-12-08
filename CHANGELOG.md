@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.1 — Anbindung in der Detail-Vorschau
+
+- `GET /api/v1/profiles/{id}` trägt `connection`: die Anbindung
+  (`profile.connection`) der ausgelieferten Version — welche Zugangsdaten das
+  Gerät braucht (SNMP/SSH/API, Rechte, Einrichtung) und der Link zur Anleitung.
+  Die Instanz zeigt sie im Host-Assistenten schon vor dem Import; auf einer
+  frischen Installation kamen die Hinweise bisher nie an. Nur ein JSON-Objekt
+  bis 8 KB wird durchgereicht, geprüft wird auf der Instanz. Additiv, ältere
+  Instanzen ignorieren das Feld.
+
 ## 0.16.0 — Vesana-Bibliothek
 
 Der Hub wird zur Vesana-Bibliothek: ein schreibgeschützter, vom Hersteller
