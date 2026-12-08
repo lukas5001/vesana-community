@@ -125,32 +125,3 @@ def test_lint_info_nennt_version_und_fingerabdruck(client):
     assert body["fingerprint"] == lint.FINGERPRINT
     assert body["lint_version"] == lint.LINT_VERSION
     assert set(body["werkzeuge"]) == {"bash", "sh", "awk", "shellcheck"}
-
-
-@requires_db
-def test_admin_pruefung_zeigt_die_warnungen_live(db_app_client):
-    from app.db import SessionLocal
-    from app.models.community_profile import CommunityProfile
-    from app.models.community_profile_version import CommunityProfileVersion
-    from tests.test_admin_rework import _login
-
-    with SessionLocal() as db:
-        profile = CommunityProfile(name="Lint Testprofil", tier="official", approved=True)
-        db.add(profile)
-        db.flush()
-        db.add(
-            CommunityProfileVersion(
-                profile_id=profile.id,
-                version_tag="1.0.0",
-                bundle_json=_nur_warnung(),
-                is_current=True,
-            )
-        )
-        db.commit()
-        pid = profile.id
-    _login(db_app_client)
-    seite = db_app_client.get(f"/admin/profiles/{pid}").text
-    assert "1 Funde der Profil-Prüfung" in seite
-    assert "hrProcessorLoad mit festem Index" in seite
-    # Hinweise (SSL-Tage) zählen dort nicht mit — nur Fehler und Warnungen.
-    assert "ssl_certificate ohne warn_days" not in seite

@@ -3,14 +3,13 @@
     docker compose exec -T community python -m app.publish_mib --curator lukas < eintraege.json
 
 `eintraege.json` = Liste von Objekten mit denselben Feldern wie
-``POST /api/v1/admin/mibs`` (directory, license, license_allows_source,
+früher ``POST /api/v1/admin/mibs`` (directory, license, license_allows_source,
 checked_at, source_url, source_text, notes). Läuft über DENSELBEN Dienst
 (``app.services.mib_library.publish``: Formatprüfung, Lizenz-Linie) und
-schreibt je Modul einen Eintrag ``mib.publish`` ins Admin-Protokoll.
+gibt je Modul eine Zeile aus.
 
-Warum ein Befehl neben der API: der Admin hat einen zweiten Faktor, die
-JSON-API nimmt dann nur ein Bearer-Token — für eine einmalige Kuration am
-Server braucht es keins.
+Seit 2026-12-08 der EINZIGE Weg, eine MIB zu veröffentlichen — der Hub hat
+keinen schreibenden HTTP-Endpunkt mehr.
 """
 
 from __future__ import annotations
@@ -23,13 +22,12 @@ from datetime import date
 from fastapi import HTTPException
 
 from app.db import SessionLocal
-from app.services import admin_audit as audit
 from app.services import mib_library as lib
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m app.publish_mib")
-    ap.add_argument("--curator", required=True, help="Name im Admin-Protokoll")
+    ap.add_argument("--curator", required=True, help="Name des Kurators (steht an der MIB)")
     ap.add_argument("--dry-run", action="store_true", help="prüfen, nichts speichern")
     args = ap.parse_args(argv)
     try:
@@ -63,20 +61,6 @@ def main(argv: list[str] | None = None) -> int:
                 detail = exc.detail if isinstance(exc, HTTPException) else repr(exc)
                 print(f"FEHLER {name}: {detail}", file=sys.stderr)
                 continue
-            audit.record(
-                db,
-                admin_user=f"cli:{args.curator}",
-                action="mib.publish",
-                target_type="mib",
-                target_id=f"{row.module}@{row.revision or '-'}",
-                summary=f"{row.module} {row.revision or ''} ({row.object_count} objects)",
-                details={
-                    "new": neu,
-                    "license": row.license,
-                    "license_allows_source": row.license_allows_source,
-                    "sha256": row.sha256,
-                },
-            )
             was = "neu" if neu else "ersetzt"
             print(f"{was}: {row.module} {row.revision or '-'} ({row.object_count} Objekte)")
         if args.dry_run:

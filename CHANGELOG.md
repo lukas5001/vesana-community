@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.17.0 — Nur lesend
+
+Lukas 2026-12-08: die alte Community ist tot, Profile legt nur noch Vesana an,
+eine Oberfläche braucht es nicht — Angriffsfläche minimieren.
+
+- Admin-Bereich komplett entfernt: `/admin*` (Anmeldung, 2FA, Profile,
+  Instanzen, Icons, MIBs, Protokoll) und die JSON-API `/api/v1/admin/*`.
+  Kein schreibender HTTP-Weg mehr — jede Route ist `GET`/`HEAD`
+  (🔒 `tests/test_nur_lesend.py`).
+- Keine Swagger-/ReDoc-Seiten, kein `/openapi.json`, keine Sitzung, kein Cookie,
+  `/lang` weg. Strengere Kopfzeilen (`default-src 'none'`, `X-Robots-Tag`).
+- Migration `0017`: Tabellen `admin_accounts`, `admin_audit_log`, `instances`,
+  `used_login_tokens`, `questions`, `answers`, `profile_comments`, `votes`,
+  `moderation_reports`, `community_events`, `mib_submissions` gelöscht
+  (vorher `pg_dump`).
+- Pflege nur noch am Server: `python -m app.kurator` (Profile/MIBs entfernen
+  und wiederherstellen, Übersichten), `python -m app.publish_mib` (ohne
+  Protokoll-Tabelle).
+- Konfiguration: nur noch `DATABASE_URL`. Abhängigkeiten `pyjwt`,
+  `cryptography`, `jinja2`, `python-multipart`, `itsdangerous`, `segno` raus.
+
 ## 0.16.1 — Anbindung in der Detail-Vorschau
 
 - `GET /api/v1/profiles/{id}` trägt `connection`: die Anbindung

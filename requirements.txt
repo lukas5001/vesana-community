@@ -5,12 +5,6 @@ alembic
 psycopg[binary]
 pydantic
 pydantic-settings
-pyjwt
-cryptography
-jinja2
-python-multipart
-itsdangerous
-segno
 httpx
 pytest
 pytest-asyncio

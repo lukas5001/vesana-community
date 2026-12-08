@@ -1,61 +1,37 @@
 """FastAPI application factory for vesana-community — die Vesana-Bibliothek.
 
-Seit 2026-11-07 ein schreibgeschützter, signierter Katalog (Profile, Icons,
-MIBs), den Vesana-Instanzen abrufen, plus der Admin-Bereich des Betreibers.
-Website, Q&A, Uploads und Instanz-Anmeldung sind entfallen.
+Seit 2026-12-08 ein REIN LESENDER Dienst: Instanzen holen signierte Profile,
+Icons und MIBs über ``GET /api/v1/*``. Es gibt keine Oberfläche, keine
+Anmeldung, keine Sitzung und keinen schreibenden HTTP-Weg — gepflegt wird die
+Bibliothek ausschließlich am Server (``python -m app.kurator``,
+``python -m app.publish_mib``) bzw. von der devbox aus (Signieren,
+``scripts/library_sign.py`` im Vesana-Repo).
+
+🔒 ``tests/test_nur_lesend.py``: jede Route ist GET/HEAD, keine Doku-Seiten.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
-from fastapi.staticfiles import StaticFiles
-from starlette.middleware.sessions import SessionMiddleware
 
-from app.config import get_settings
-from app.routers import (
-    admin_api,
-    admin_auth,
-    admin_pages,
-    health,
-    icon_library,
-    mib_library,
-    profiles,
-    site,
-)
+from app.routers import health, icon_library, mib_library, profiles, site
 from app.version import VERSION
 
-_BASE_DIR = Path(__file__).resolve().parent
-_STATIC_DIR = _BASE_DIR / "static"
+# Antworten sind JSON, SVG/Rasterbilder oder Text — nie ein Dokument, das
+# Skripte laden dürfte.
+_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 
 def create_app() -> FastAPI:
-    settings = get_settings()
-
-    app = FastAPI(title="Vesana Library", version=VERSION)
-
-    # Signed, httponly session cookie keyed on SECRET_KEY (itsdangerous).
-    app.add_middleware(
-        SessionMiddleware,
-        secret_key=settings.SECRET_KEY,
-        session_cookie="vesana_community_session",
-        https_only=settings.SESSION_COOKIE_SECURE,
-        same_site="lax",
-    )
-
-    # Strict CSP is safe here: the site has NO inline scripts/styles/handlers
-    # (CSS + JS are external files); only avatar <img> uses a data: URI.
-    _CSP = (
-        "default-src 'self'; "
-        "img-src 'self' data:; "
-        "style-src 'self'; "
-        "script-src 'self'; "
-        "base-uri 'self'; "
-        "form-action 'self'; "
-        "frame-ancestors 'none'; "
-        "object-src 'none'"
+    # Keine Swagger-/ReDoc-Seiten und kein Schema: niemand außer den Instanzen
+    # braucht die API, und eine öffentliche Landkarte hilft nur Angreifern.
+    app = FastAPI(
+        title="Vesana Library",
+        version=VERSION,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
 
     @app.middleware("http")
@@ -65,7 +41,8 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Content-Security-Policy", _CSP)
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Robots-Tag", "noindex")
         return response
 
     @app.get("/robots.txt", include_in_schema=False)
@@ -77,14 +54,8 @@ def create_app() -> FastAPI:
     app.include_router(profiles.lint_router)
     app.include_router(icon_library.router)
     app.include_router(mib_library.router)
-    # Admin: session-based login page + server-rendered admin pages + JSON API.
-    app.include_router(admin_auth.router)
-    app.include_router(admin_api.router)
-    app.include_router(admin_pages.router)
-    # "/" → GitHub (Community), "/lang/{code}" für die Admin-Sprachwahl.
+    # "/" → GitHub (Fragen und Wünsche laufen dort).
     app.include_router(site.router)
-
-    app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
     return app
 

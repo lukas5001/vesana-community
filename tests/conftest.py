@@ -3,7 +3,7 @@
 Key ideas:
 * DB-dependent tests are skipped unless ``DATABASE_URL_TEST`` is set to a
   reachable Postgres; pure logic tests always run.
-* Testdaten entstehen direkt in der DB (``insert_profile``/``insert_instance``)
+* Testdaten entstehen direkt in der DB (``insert_profile``)
   — Uploads und Instanz-Anmeldung gibt es seit der Vesana-Bibliothek nicht mehr.
 """
 
@@ -13,14 +13,6 @@ import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
-TEST_SECRET_KEY = "test-secret-key-do-not-use-in-prod"
-
-os.environ["SECRET_KEY"] = TEST_SECRET_KEY
-os.environ["COMMUNITY_ADMIN_USER"] = "admin"
-os.environ["COMMUNITY_ADMIN_PASSWORD"] = "test-admin-pass"
-os.environ["API_TOKEN_TTL_DAYS"] = "30"
-os.environ["LOGIN_TOKEN_LEEWAY_SECONDS"] = "30"
 
 # If a real test database is configured, point DATABASE_URL at it BEFORE any app
 # module is imported, so the module-level engine binds to the right place and we
@@ -139,16 +131,6 @@ def db_app_client(_db_schema):
 # Uploads und Instanz-Anmeldung gibt es seit dem Umbau zur Vesana-Bibliothek
 # (2026-11-07) nicht mehr — Testdaten kommen direkt in die DB, so wie sie das
 # Signier-Werkzeug bzw. der Altbestand hinterlassen.
-
-
-def insert_instance(uuid_: str, display_name: str = "Test Instance") -> str:
-    from app.db import SessionLocal
-    from app.models.instance import Instance
-
-    with SessionLocal() as db:
-        db.add(Instance(uuid=uuid_, display_name=display_name, is_blocked=False))
-        db.commit()
-    return uuid_
 
 
 def insert_profile(

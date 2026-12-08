@@ -3,7 +3,7 @@ neueste Revision, Bundle-Verweise (Vesana-Plan mib-und-rate.md §2.5/§6)."""
 
 from __future__ import annotations
 
-import base64
+from datetime import date
 
 import pytest
 from fastapi import HTTPException
@@ -11,9 +11,6 @@ from fastapi import HTTPException
 from app.services.bundle_check import validate_bundle
 from app.services.mib_library import mib_refs_of_bundle, revision_key
 from tests.conftest import requires_db
-
-_BASIC = "Basic " + base64.b64encode(b"admin:test-admin-pass").decode()
-ADMIN = {"X-Admin-Authorization": _BASIC}
 
 ENT = "1.3.6.1.4.1.14988"
 
@@ -57,7 +54,38 @@ def _publish(client, **over):
         "source_text": "MIKROTIK-MIB DEFINITIONS ::= BEGIN ... END",
     }
     body.update(over)
-    return client.post("/api/v1/admin/mibs", json=body, headers=ADMIN)
+    # Veröffentlicht wird nur am Server (``app.publish_mib``) — derselbe Dienst.
+    from app.db import SessionLocal
+    from app.services import mib_library as lib
+
+    with SessionLocal() as db:
+        try:
+            row, neu = lib.publish(
+                db,
+                lib.PublishInput(
+                    directory=body["directory"],
+                    license=body["license"],
+                    license_allows_source=body["license_allows_source"],
+                    checked_at=date.fromisoformat(body["checked_at"]),
+                    source_url=body["source_url"],
+                    source_text=body["source_text"],
+                ),
+                curator="test",
+            )
+        except HTTPException as exc:
+            return _Antwort(exc.status_code, {"detail": exc.detail})
+        db.commit()
+        return _Antwort(201, {**lib.summary(row), "created": neu})
+
+
+class _Antwort:
+    def __init__(self, status_code: int, body: dict):
+        self.status_code = status_code
+        self._body = body
+        self.text = str(body)
+
+    def json(self) -> dict:
+        return self._body
 
 
 # ── reine Logik ────────────────────────────────────────────────────────────
@@ -106,12 +134,17 @@ def test_altes_bundle_ohne_mibs_bleibt_unveraendert():
 
 
 @requires_db
-def test_veroeffentlichen_nur_mit_admin(db_app_client):
-    r = db_app_client.post(
-        "/api/v1/admin/mibs",
-        json={"directory": _directory(), "license": "x", "checked_at": "2026-10-14"},
-    )
-    assert r.status_code == 401
+def test_kein_http_weg_zum_veroeffentlichen_oder_entfernen(db_app_client):
+    body = {"directory": _directory(), "license": "x", "checked_at": "2026-10-14"}
+    for method, path in (
+        ("post", "/api/v1/admin/mibs"),
+        ("get", "/api/v1/admin/mibs"),
+        ("delete", "/api/v1/admin/mibs/MIKROTIK-MIB"),
+        ("post", "/api/v1/mibs"),
+    ):
+        kwargs = {"json": body} if method == "post" else {}
+        r = getattr(db_app_client, method)(path, **kwargs)
+        assert r.status_code in (404, 405), (method, path, r.status_code)
     assert db_app_client.get("/api/v1/mibs").json()["total"] == 0
 
 
@@ -185,23 +218,16 @@ def test_etag_spart_den_zweiten_abruf(db_app_client):
 
 
 @requires_db
-def test_entfernen_ist_weich_und_protokolliert(db_app_client):
+def test_entfernen_ist_weich_und_nur_per_kurator_befehl(db_app_client, capsys):
+    from app import kurator
+
     _publish(db_app_client)
-    assert db_app_client.delete("/api/v1/admin/mibs/MIKROTIK-MIB").status_code == 401
-    r = db_app_client.delete("/api/v1/admin/mibs/MIKROTIK-MIB", headers=ADMIN)
-    assert r.status_code == 200 and r.json()["removed"] == 1
+    assert kurator.main(["mib-entfernen", "MIKROTIK-MIB"]) == 0
+    assert "entfernt: MIKROTIK-MIB (1 Revision(en))" in capsys.readouterr().out
     assert db_app_client.get("/api/v1/mibs/MIKROTIK-MIB").status_code == 404
-    admin_list = db_app_client.get("/api/v1/admin/mibs", headers=ADMIN).json()
-    assert admin_list["items"][0]["removed"] is True
-
-    from sqlalchemy import select
-
-    from app.db import SessionLocal
-    from app.models.admin_audit import AdminAuditLog
-
-    with SessionLocal() as db:
-        actions = [a.action for a in db.execute(select(AdminAuditLog)).scalars()]
-    assert "mib.publish" in actions and "mib.remove" in actions
+    assert db_app_client.get("/api/v1/mibs").json()["total"] == 0
+    assert kurator.main(["mib-wiederherstellen", "MIKROTIK-MIB"]) == 0
+    assert db_app_client.get("/api/v1/mibs/MIKROTIK-MIB").status_code == 200
 
 
 @requires_db
@@ -350,41 +376,17 @@ def test_download_nur_wenn_lizenz_es_erlaubt_und_text_da_ist(db_app_client):
 
 
 @requires_db
-def test_admin_mib_seite_zeigt_nutzer_und_fehlende_mibs(db_app_client):
-    c = db_app_client
-    _publish(c)
+def test_kurator_uebersicht_zeigt_nutzer_fehlende_und_snmp_ohne_verweis(db_app_client, capsys):
+    import json as _json
+
+    from app import kurator
+
+    _publish(db_app_client)
     _profile_with_mibs("MikroTik Router", [{"module": "MIKROTIK-MIB"}, {"module": "GHOST-MIB"}])
-    c.post("/admin/login", data={"username": "admin", "password": "test-admin-pass"})
-    html = c.get("/admin/mibs").text
-    assert "MikroTik Router" in html  # „benutzt von"
-    assert "GHOST-MIB" in html  # genannt, aber nicht in der Bibliothek
-
-
-@requires_db
-def test_admin_mib_seite_entfernen_und_wiederherstellen(db_app_client):
-    import re
-
-    c = db_app_client
-    _publish(c)
     _profile_with_mibs("SNMP ohne Verweis", None)
-    c.post("/admin/login", data={"username": "admin", "password": "test-admin-pass"})
-    html = c.get("/admin/mibs").text
-    assert "MIKROTIK-MIB" in html and "SNMP ohne Verweis" in html
-    csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', html).group(1)
-    assert c.post("/admin/mibs/MIKROTIK-MIB/remove").status_code in (400, 403)  # ohne CSRF nie
-    r = c.post("/admin/mibs/MIKROTIK-MIB/remove", data={"csrf": csrf}, follow_redirects=False)
-    assert r.status_code == 303
-    assert c.get("/api/v1/mibs/MIKROTIK-MIB").status_code == 404
-    assert "row--removed" in c.get("/admin/mibs").text
-    r = c.post("/admin/mibs/MIKROTIK-MIB/restore", data={"csrf": csrf}, follow_redirects=False)
-    assert r.status_code == 303
-    assert c.get("/api/v1/mibs/MIKROTIK-MIB").status_code == 200
-
-    from sqlalchemy import select
-
-    from app.db import SessionLocal
-    from app.models.admin_audit import AdminAuditLog
-
-    with SessionLocal() as db:
-        actions = [a.action for a in db.execute(select(AdminAuditLog)).scalars()]
-    assert "mib.remove" in actions and "mib.restore" in actions
+    assert kurator.main(["mibs"]) == 0
+    sicht = _json.loads(capsys.readouterr().out)
+    mikrotik = next(i for i in sicht["items"] if i["module"] == "MIKROTIK-MIB")
+    assert "MikroTik Router" in str(mikrotik["used_by"])  # „benutzt von"
+    assert [m["module"] for m in sicht["missing"]] == ["GHOST-MIB"]
+    assert "SNMP ohne Verweis" in str(sicht["snmp_without_mibs"])
