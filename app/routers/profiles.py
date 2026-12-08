@@ -27,6 +27,7 @@ from app.schemas import (
     ProfileSummary,
     VersionSummary,
     check_preview_from_bundle,
+    connection_from_bundle,
 )
 from app.services import profile_lint as profile_lint_service
 from app.services.profiles import (
@@ -104,6 +105,7 @@ def _to_detail(db: Session, profile: CommunityProfile, channel: str) -> ProfileD
         uploader=_uploader_display(db, profile),
         current_changelog_md=current.changelog_md if current is not None else None,
         check_preview=check_preview_from_bundle(bundle),
+        connection=connection_from_bundle(bundle),
     )
 
 

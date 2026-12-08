@@ -18,6 +18,7 @@ from app.schemas.profile import (
     ProfileSummary,
     VersionSummary,
     check_preview_from_bundle,
+    connection_from_bundle,
 )
 
 __all__ = [
@@ -27,6 +28,7 @@ __all__ = [
     "VersionSummary",
     "CheckPreview",
     "check_preview_from_bundle",
+    "connection_from_bundle",
     "VESANA_TEAM_UPLOADER",
     "InstanceItem",
     "BlockIn",
