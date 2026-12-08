@@ -10,11 +10,8 @@ Prod VPS: `82.165.251.29` · path `/opt/vesana-community/` · shared Postgres 17
 
 ## 1. Secrets
 
-- Generate the community `SECRET_KEY` (signs the admin session cookie):
-  `python -c "import secrets;print(secrets.token_urlsafe(48))"`.
-- Seit 0.16.0 (Vesana-Bibliothek) gibt es keine Instanz-Anmeldung mehr — das
-  Portal-Schlüsselpaar und `PORTAL_PUBLIC_KEY(_PATH)` werden nicht mehr
-  gebraucht (alte Werte in der `.env` stören nicht).
+Seit 0.17.0 keine: der Dienst ist rein lesend (keine Sitzung, kein Admin-Konto,
+keine Instanz-Anmeldung). Nur das Datenbank-Passwort in `DATABASE_URL`.
 
 ## 2. Postgres schema (shared instance, dedicated `community` schema)
 
@@ -34,37 +31,30 @@ host gateway / host network — mirror how the licence portal connects.)
 ## 3. `.env` (in `/opt/vesana-community/`)
 
 ```ini
-DATABASE_URL=postgresql+psycopg://vesana:vesana_prod_2026@<pg-host>:5432/vesana
-SECRET_KEY=<token_urlsafe(48)>
-COMMUNITY_ADMIN_USER=lukas
-COMMUNITY_ADMIN_PASSWORD=<strong-distinct-from-portal>
-COMMUNITY_ADMIN_IDLE_MINUTES=480
-COMMUNITY_ADMIN_API_TOKEN=            # optional; nur für Skripte gegen /api/v1/admin/*
-COMMUNITY_BASE_URL=https://community.vesana.org
+DATABASE_URL=postgresql+psycopg://community:<pw>@postgres:5432/community
 ```
 
-### Admin-Konto (seit 0.11.0)
+Alte Schlüssel (`SECRET_KEY`, `COMMUNITY_ADMIN_*`, `PORTAL_PUBLIC_KEY_PATH`, …)
+werden ignoriert und gehören gelöscht.
 
-- Anmeldung unter `/admin/login` (Benutzer/Passwort aus der `.env`). Den
-  **zweiten Faktor (TOTP)** richtet der Admin selbst unter *Sicherheit* ein —
-  er liegt verschlüsselt in `community.admin_accounts` (Schlüssel aus
-  `SECRET_KEY`: wer den `SECRET_KEY` rotiert, muss 2FA neu einrichten).
-- **Notfall** (Gerät weg, keine Backup-Codes):
-  `DELETE FROM community.admin_accounts WHERE username = '<user>';` — bewusst
-  nur per Datenbank, keine Umgebungsvariable.
-- Sobald 2FA aktiv ist, nimmt die Admin-JSON-API (`X-Admin-Authorization`)
-  Benutzer+Passwort NICHT mehr an — nur `Bearer <COMMUNITY_ADMIN_API_TOKEN>`.
-- Jede Admin-Aktion steht in `community.admin_audit_log` (Seite *Protokoll*).
+### Pflege (seit 0.17.0)
 
-Mount the public PEM into the container at `/app/secrets/portal_ed25519_public.pem`
-(compose volume) — never bake secrets into the image.
+Keine Oberfläche. Am Server: `docker exec vesana-community-community-1 python -m
+app.kurator --help` (Profile/MIBs entfernen und wiederherstellen, Übersichten),
+`python -m app.publish_mib` (MIBs), `python -m app.sync_icon_library` (Icons).
+Neue Profilversionen: SQL + `scripts/library_sign.py` auf der devbox.
+
+### nginx
+
+Der vhost lässt nur `GET`/`HEAD` durch (`limit_except GET { deny all; }`) — zweite
+Linie hinter der App, die ohnehin keine schreibende Route hat.
 
 ## 4. Deploy
 
 ```bash
 mkdir -p /opt/vesana-community && cd /opt/vesana-community
 git clone git@github.com:lukas5001/vesana-community.git .
-# place .env and secrets/portal_ed25519_public.pem
+# place .env (only DATABASE_URL)
 docker compose up -d --build
 docker compose run --rm community alembic upgrade head
 docker compose run --rm community python -m app.seed   # official/beta starter profiles

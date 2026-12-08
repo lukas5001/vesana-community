@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models.community_profile import CommunityProfile
 from app.models.community_profile_version import CommunityProfileVersion
-from app.models.instance import Instance
 from app.schemas import (
     VESANA_TEAM_UPLOADER,
     ProfileDetail,
@@ -86,15 +85,6 @@ def _to_summary(
     )
 
 
-def _uploader_display(db: Session, profile: CommunityProfile) -> str:
-    if profile.tier in ("official", "beta") or not profile.uploader_instance_uuid:
-        return VESANA_TEAM_UPLOADER
-    instance = db.get(Instance, profile.uploader_instance_uuid)
-    if instance is not None and instance.display_name:
-        return instance.display_name
-    return VESANA_TEAM_UPLOADER
-
-
 def _to_detail(db: Session, profile: CommunityProfile, channel: str) -> ProfileDetail:
     current = latest_released_version(profile, channel)
     bundle = current.bundle_json if current is not None else None
@@ -102,7 +92,7 @@ def _to_detail(db: Session, profile: CommunityProfile, channel: str) -> ProfileD
         **_to_summary(profile, channel).model_dump(),
         description_md=profile.description_md,
         created_at=profile.created_at,
-        uploader=_uploader_display(db, profile),
+        uploader=VESANA_TEAM_UPLOADER,
         current_changelog_md=current.changelog_md if current is not None else None,
         check_preview=check_preview_from_bundle(bundle),
         connection=connection_from_bundle(bundle),

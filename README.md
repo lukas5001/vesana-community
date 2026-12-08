@@ -6,7 +6,7 @@ A standalone FastAPI application, a *sibling* to the main Vesana product and the
 licence portal, with its **own repository** and its **own version scheme**
 (`0.x`), independent of Vesana.
 
-## What it is (since 0.16.0, 2026-11-07)
+## What it is (since 0.16.0, 2026-11-07; read-only since 0.17.0, 2026-12-08)
 
 A **read-only, vendor-curated, signed profile catalog** that Vesana instances
 pull from — plus the icon library and the MIB library. There are **no uploads
@@ -15,10 +15,25 @@ notifications and no instance login any more. Questions and discussion live in
 the public GitHub repo [vesana-org/community](https://github.com/vesana-org/community);
 `GET /` redirects there and `robots.txt` disallows everything.
 
-The only write path is the owner-only admin area (`/admin`, session + optional
-TOTP, plus the `X-Admin-Authorization` JSON API). Existing tables (questions,
-comments, votes, uploads, …) stay in the database untouched; only the code
-paths are gone.
+**There is no write path over HTTP at all** (0.17.0): no admin area, no login,
+no session, no cookies, no Swagger/OpenAPI pages — every route is `GET`/`HEAD`
+(🔒 `tests/test_nur_lesend.py`). The tables of the old community and of the
+admin area are dropped (migration `0017`). Curating happens on the server only:
+
+```bash
+K="docker exec vesana-community-community-1 python -m app.kurator"
+$K profile [--alle]                     # list profiles
+$K profil-entfernen <id>                # hide a profile from every instance
+$K profil-wiederherstellen <id>
+$K mibs                                 # MIB overview (removed, missing, SNMP without MIB refs)
+$K mib-entfernen <MODULE> [--revision R]
+$K mib-wiederherstellen <MODULE>
+docker exec -i vesana-community-community-1 python -m app.publish_mib --curator lukas < mibs.json
+```
+
+New profile versions are pushed by SQL and signed from the devbox
+(`scripts/library_sign.py` in the Vesana repo); icons via
+`python -m app.sync_icon_library`.
 
 ### Signing and channels
 
@@ -33,8 +48,7 @@ older instances send nothing). A version is **released for channel c** iff it
 is signed AND (`c == tester` OR `released_all_at <= now()`). This single rule
 (`app.services.profiles.is_released_for`) decides everything an instance sees;
 an unsigned version is visible to nobody, a profile without a released version
-is hidden for that channel. `is_current` is only a curator marker in the admin
-view.
+is hidden for that channel. `is_current` is only a curator marker.
 
 ### API
 
@@ -49,11 +63,10 @@ view.
 | GET    | `/api/v1/profile-lint`                                  | Version + fingerprint of the profile lint (Vesana compares nightly)   |
 | GET    | `/api/v1/icon-library…`                                 | Icon library (read-only)                                              |
 | GET    | `/api/v1/mibs…`                                         | MIB library (read-only)                                               |
-| *      | `/api/v1/admin/…`, `/admin…`                            | Owner admin (profiles, instances, icons, MIBs, audit, 2FA)            |
 | GET    | `/health`                                               | Liveness probe → `{status, service, version}`                         |
 
-* **Storage** — all tables live in a dedicated Postgres schema, `community`, so
-  the app can safely share the prod Postgres instance with the rest of Vesana.
+* **Storage** — all tables live in the schema `community` of the hub's own
+  Postgres container.
 
 ## Dev quickstart
 
@@ -62,7 +75,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-cp .env.example .env        # then edit SECRET_KEY + admin credentials
+cp .env.example .env        # only DATABASE_URL
 
 # Bring up a local Postgres (the compose `postgres` service is dev-only):
 docker compose up -d postgres
@@ -102,12 +115,9 @@ ruff format --check .
 
 | Variable                    | Default                                   | Description                                                       |
 |-----------------------------|-------------------------------------------|-------------------------------------------------------------------|
-| `DATABASE_URL`              | local Postgres URL                        | SQLAlchemy URL; prod = shared Postgres, schema `community`        |
-| `SECRET_KEY`                | `dev-insecure-change-me`                   | Signs the admin session cookie                                    |
-| `PORTAL_PUBLIC_KEY(_PATH)`, `API_TOKEN_TTL_DAYS`, `LOGIN_TOKEN_LEEWAY_SECONDS` | — | Unused since 0.16.0 (instance login removed); still accepted |
-| `COMMUNITY_ADMIN_USER`      | `admin`                                   | HTTP Basic admin username                                         |
-| `COMMUNITY_ADMIN_PASSWORD`  | `change-me`                               | HTTP Basic admin password (compared timing-safe)                  |
-| `COMMUNITY_BASE_URL`        | `http://localhost:8080`                   | Public base URL of this app                                       |
+| `DATABASE_URL`              | local Postgres URL                        | SQLAlchemy URL; prod = the hub's own Postgres, schema `community` |
+
+Nothing else — there is no secret key, admin account or portal key any more.
 
 ## Deployment
 

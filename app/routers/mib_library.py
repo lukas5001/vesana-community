@@ -5,8 +5,8 @@ Schnittstellen-Fakten (OIDs, Namen, Typen, Wertelisten) — der Originaltext nur
 bei erlaubender Lizenz. Instanzen rufen serverseitig, der Browser eines Kunden
 spricht nie direkt mit dem Hub.
 
-Veröffentlichen/Entfernen nur über die Admin-API (``AdminFlag``, wie die
-übrigen ``/api/v1/admin/*``-Endpunkte) und mit Eintrag im Admin-Protokoll.
+Veröffentlichen/Entfernen gibt es über HTTP nicht — nur am Server per
+``python -m app.publish_mib`` bzw. ``python -m app.kurator`` (2026-12-08).
 
 Vorschläge von Instanzen (``/api/v1/mib-submissions``) gibt es seit dem Umbau
 zur Vesana-Bibliothek (2026-11-07) nicht mehr — die Bibliothek pflegt nur der
@@ -16,21 +16,18 @@ Hersteller.
 from __future__ import annotations
 
 import json
-from datetime import date
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
-from app.auth.admin_api import AdminFlag, DbDep
-from app.auth.admin_api import require_admin_flag as _require_admin
-from app.config import get_settings
-from app.routers.admin_auth import client_ip
-from app.services import admin_audit as audit
+from app.db import get_db
 from app.services import mib_library as lib
 
 router = APIRouter(tags=["mib-library"])
+DbDep = Annotated[Session, Depends(get_db)]
 
 
 class MibListResponse(BaseModel):
@@ -87,86 +84,3 @@ def get_mib_source(
             "Content-Disposition": f'inline; filename="{row.module}.mib"',
         },
     )
-
-
-# ---- Kurator (Admin-API) ---------------------------------------------------
-
-
-class PublishIn(BaseModel):
-    directory: dict[str, Any]
-    license: str = Field(min_length=1, max_length=200)
-    license_allows_source: bool = False
-    checked_at: date
-    source_url: str | None = Field(default=None, max_length=1000)
-    source_text: str | None = None
-    notes: str | None = Field(default=None, max_length=4000)
-
-
-@router.get("/api/v1/admin/mibs", response_model=MibListResponse)
-def admin_list_mibs(
-    is_admin: AdminFlag, db: DbDep, q: str | None = Query(None, max_length=128)
-) -> MibListResponse:
-    _require_admin(is_admin)
-    rows = lib.search(db, q=q, include_removed=True)
-    return MibListResponse(items=[lib.summary(r) for r in rows], total=len(rows))
-
-
-@router.post("/api/v1/admin/mibs", status_code=201)
-def admin_publish_mib(
-    payload: PublishIn, request: Request, is_admin: AdminFlag, db: DbDep
-) -> dict[str, Any]:
-    _require_admin(is_admin)
-    admin = get_settings().COMMUNITY_ADMIN_USER
-    row, neu = lib.publish(
-        db,
-        lib.PublishInput(
-            directory=payload.directory,
-            license=payload.license,
-            license_allows_source=payload.license_allows_source,
-            checked_at=payload.checked_at,
-            source_url=payload.source_url,
-            source_text=payload.source_text,
-            notes=payload.notes,
-        ),
-        curator=admin,
-    )
-    audit.record(
-        db,
-        admin_user=admin,
-        action="mib.publish",
-        target_type="mib",
-        target_id=f"{row.module}@{row.revision or '-'}",
-        summary=f"{row.module} {row.revision or ''} ({row.object_count} objects, {row.license})",
-        details={
-            "new": neu,
-            "license_allows_source": row.license_allows_source,
-            "sha256": row.sha256,
-        },
-        ip=client_ip(request),
-    )
-    db.commit()
-    return {**lib.summary(row), "created": neu}
-
-
-@router.delete("/api/v1/admin/mibs/{module}")
-def admin_remove_mib(
-    module: str,
-    request: Request,
-    is_admin: AdminFlag,
-    db: DbDep,
-    revision: str | None = Query(None, max_length=32),
-) -> dict[str, Any]:
-    _require_admin(is_admin)
-    rows = lib.remove(db, module, revision)
-    admin = get_settings().COMMUNITY_ADMIN_USER
-    audit.record(
-        db,
-        admin_user=admin,
-        action="mib.remove",
-        target_type="mib",
-        target_id=f"{module}@{revision or '*'}",
-        summary=f"{module}: {len(rows)} revision(s) removed",
-        ip=client_ip(request),
-    )
-    db.commit()
-    return {"removed": len(rows)}
