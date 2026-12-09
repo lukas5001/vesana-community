@@ -392,7 +392,25 @@ def ist_awk_programm(befehl: str, abschnitt: Abschnitt) -> bool:
         return False
     if davor and not davor[-1].isspace() and len(worte) >= 2 and worte[-2] == "-v":
         return False
-    return not (worte and worte[-1] in ("-F", "-v", "-f"))
+    if worte and worte[-1] in ("-F", "-v", "-f"):
+        return False
+    # Nur der ERSTE Operand hinter den Optionen ist das Programm; alles danach
+    # (FS=':', ein quotierter Dateipfad) ist Zuweisung bzw. Datei. Mit -f gibt es
+    # gar kein Programm im Befehl.
+    i = 0
+    while i < len(worte):
+        t = worte[i]
+        if t == "-f":
+            return False
+        if t in ("-F", "-v"):
+            i += 2
+        elif t.startswith("-"):
+            if t.startswith("-f") and len(t) > 2:
+                return False
+            i += 1
+        else:
+            return False
+    return True
 
 
 _PY_C = re.compile(r"(?:^|\s)(?:[\w./-]*/)?python3?(?:\s+-[A-Za-z]+)*\s+-c\s*$")
@@ -413,7 +431,7 @@ def _grep_bre_muster(befehl: str, abschnitt: Abschnitt) -> bool:
 
 
 _PY_HEREDOC = re.compile(
-    r"python3?(?:\s+-[A-Za-z]*)*\s+(?:-\s+)?<<-?\s*'(\w+)'[^\n]*\n(.*?)\n\s*\1\s*(?:\n|$)", re.S
+    r"python3?(?:\s+-[A-Za-z]*)*\s+(?:-\s+)?<<(-?)\s*'(\w+)'[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S
 )
 
 
@@ -541,7 +559,8 @@ def _awk_regeln(rumpf: str, w: Werkzeuge) -> list[tuple[str, str, str]]:
         prog = a.text
         kurz = prog.strip().replace("\n", " ")[:80]
         if w.awk:
-            code, text = _lauf([*w.awk, prog])
+            # "--": ein Programmtext mit führendem "-" (z. B. "-f/etc/passwd") ist sonst eine Option
+            code, text = _lauf([*w.awk, "--", prog])
             if code not in (0, -1, -2):
                 raus.append(
                     (
@@ -613,7 +632,10 @@ def _python_in_shell(rumpf: str) -> list[tuple[str, str, str]]:
                     )
                 )
     for m in _PY_HEREDOC.finditer(rumpf):
-        fehler = _python_kompiliert(m.group(2), "python heredoc")
+        rumpf_py = m.group(3)
+        if m.group(1):  # <<- : die Shell entfernt führende Tabs, bevor Python den Text sieht
+            rumpf_py = "\n".join(z.lstrip("\t") for z in rumpf_py.split("\n"))
+        fehler = _python_kompiliert(rumpf_py, "python heredoc")
         if fehler:
             raus.append(
                 (FEHLER, "python_syntax", f"Python im Here-Document übersetzt nicht ({fehler})")
@@ -685,6 +707,17 @@ _PS7_SYNTAX = (
 _PS_TERNAER = re.compile(r"(?<=[\w)\]'$])\s+\?\s+(?!\{)[^\n]*?\s:\s")
 
 
+def _asht_ist_json(code: str, m: re.Match[str]) -> bool:
+    """-AsHashtable ist NUR bei ConvertFrom-Json neu in PowerShell 6/7 — bei
+    Group-Object (u. a.) gibt es den Schalter schon in 5.1. Als Parameter zählt die
+    Pipeline-Stufe, als Splat-Schlüssel (kein ``-`` davor) das ganze Script."""
+    if code[m.start() - 1 : m.start()] != "-":
+        return bool(re.search(r"(?i)ConvertFrom-Json", code))
+    von = max(code.rfind(t, 0, m.start()) for t in ("|", ";", "\n", "(", "{")) + 1
+    enden = [i for i in (code.find(t, m.end()) for t in ("|", ";", "\n", ")", "}")) if i >= 0]
+    return bool(re.search(r"(?i)ConvertFrom-Json", code[von : min(enden) if enden else len(code)]))
+
+
 def _powershell_regeln(rumpf: str, ziel_51: bool) -> list[tuple[str, str, str]]:
     code = _ps_entkernen(rumpf)
     schwere = FEHLER if ziel_51 else WARNUNG
@@ -711,10 +744,15 @@ def _powershell_regeln(rumpf: str, ziel_51: bool) -> list[tuple[str, str, str]]:
             )
         )
     versionsweiche = re.search(r"PSVersionTable|PSEdition", code, re.I)
+    fortgesetzt = code.replace("`\n", "` ")  # Zeilenfortsetzung, gleiche Länge
     for p in _PS7_PARAMETER:
         # -Param, aber auch als Splat-Schlüssel ($params.Param = …, @{ Param = … });
         # eine Variable $Param ist kein Parameter.
-        m = re.search(rf"(?i)(?<![\w$]){p}\b", code)
+        m = None
+        for kand in re.finditer(rf"(?i)(?<![\w$]){p}\b", code):
+            if p != "AsHashtable" or _asht_ist_json(fortgesetzt, kand):
+                m = kand
+                break
         if m:
             zeile = code.count("\n", 0, m.start()) + 1
             raus.append(
@@ -829,14 +867,18 @@ def _hat_umrechnung(cfg: dict[str, Any]) -> bool:
     return cfg.get("offset") not in (None, "", 0, "0")
 
 
-def _status_werte(cfg: dict[str, Any]) -> set[str]:
+def _status_werte(cfg: dict[str, Any], typ: str | None = None) -> set[str]:
+    """Zugeordnete Rohwerte — so, wie der Collector sie je Typ liest: ``snmp_string``
+    nur ``value_map``, ``snmp_oid``/``snmp_table_state`` nur ok/warn/crit_values.
+    (Ohne Typ: beides, nur für Aufrufer ohne Check.)"""
     werte: set[str] = set()
-    for k in _STATUS_SCHLUESSEL:
-        v = cfg.get(k)
-        if isinstance(v, list):
-            werte.update(str(x).strip() for x in v)
+    if typ != "snmp_string":
+        for k in _STATUS_SCHLUESSEL:
+            v = cfg.get(k)
+            if isinstance(v, list):
+                werte.update(str(x).strip() for x in v)
     vm = cfg.get("value_map")
-    if isinstance(vm, dict):
+    if isinstance(vm, dict) and typ in (None, "snmp_string"):
         werte.update(str(k).strip() for k in vm)
     return {w for w in werte if w}
 
@@ -844,8 +886,22 @@ def _status_werte(cfg: dict[str, Any]) -> set[str]:
 def _ist_status_check(c: dict[str, Any], cfg: dict[str, Any]) -> bool:
     typ = c.get("check_type")
     if typ in ("snmp_table_state", "snmp_string"):
-        return bool(_status_werte(cfg))
-    return typ == "snmp_oid" and cfg.get("value_type") == "status" and bool(_status_werte(cfg))
+        return bool(_status_werte(cfg, typ))
+    return typ == "snmp_oid" and cfg.get("value_type") == "status" and bool(_status_werte(cfg, typ))
+
+
+def _unwirksame_zuordnung(typ: str, cfg: dict[str, Any]) -> str | None:
+    """Zuordnungsfelder, die der Collector bei diesem Typ nicht liest."""
+    listen = [k for k in _STATUS_SCHLUESSEL if isinstance(cfg.get(k), list) and cfg.get(k)]
+    karte = isinstance(cfg.get("value_map"), dict) and bool(cfg.get("value_map"))
+    if typ == "snmp_string" and listen:
+        namen = "/".join(listen)
+        return f"{namen} liest snmp_string nicht (nur value_map) — der Check bleibt grün"
+    if (
+        typ == "snmp_table_state" or (typ == "snmp_oid" and cfg.get("value_type") == "status")
+    ) and karte:
+        return f"value_map liest {typ} nicht (nur ok_values/warn_values/crit_values)"
+    return None
 
 
 def _byte_groesse(o: MibObjekt) -> str | None:
@@ -870,6 +926,9 @@ def _snmp_regeln(c: dict[str, Any], mibs: MibAufloeser | None) -> list[Fund]:
     oid = cfg.get("oid") or cfg.get("walk_oid")
     if typ not in (*_NUMERISCH, "snmp_counter", "snmp_string", "snmp_table_state") or not oid:
         return funde
+    wirkungslos = _unwirksame_zuordnung(typ, cfg)
+    if wirkungslos:
+        neu(WARNUNG, "snmp_zuordnung_wirkungslos", wirkungslos)
     if mibs is None:
         neu(NICHT_PRUEFBAR, "mib_fehlt", "keine MIB-Typen geladen")
         return funde
@@ -967,7 +1026,7 @@ def _snmp_regeln(c: dict[str, Any], mibs: MibAufloeser | None) -> list[Fund]:
             )
 
     if status:
-        werte = _status_werte(cfg)
+        werte = _status_werte(cfg, typ)
         zahlen = all(re.fullmatch(r"-?\d+", w) for w in werte)
         if o.ist_text and (typ == "snmp_table_state" or zahlen):
             neu(
@@ -981,7 +1040,7 @@ def _snmp_regeln(c: dict[str, Any], mibs: MibAufloeser | None) -> list[Fund]:
                 ),
             )
         elif o.enum and zahlen:
-            funde.extend(_enum_regeln(name, wer, o, cfg))
+            funde.extend(_enum_regeln(name, wer, o, cfg, typ))
     return funde
 
 
@@ -1051,10 +1110,12 @@ def _name_regeln(name: str, wer: str, o: MibObjekt, oid: Any) -> list[Fund]:
     return funde
 
 
-def _enum_regeln(name: str, wer: str, o: MibObjekt, cfg: dict[str, Any]) -> list[Fund]:
+def _enum_regeln(
+    name: str, wer: str, o: MibObjekt, cfg: dict[str, Any], typ: str | None = None
+) -> list[Fund]:
     funde: list[Fund] = []
     enum = dict(o.enum or ())
-    werte = {int(w) for w in _status_werte(cfg)}
+    werte = {int(w) for w in _status_werte(cfg, typ)}
     fremd = sorted(werte - set(enum))
     if fremd:
         funde.append(
@@ -1067,8 +1128,12 @@ def _enum_regeln(name: str, wer: str, o: MibObjekt, cfg: dict[str, Any]) -> list
         )
     unmapped = str(cfg.get("unmapped_status") or "WARNING").upper()
     if unmapped != "CRITICAL":
-        crit = {int(x) for x in cfg.get("crit_values") or [] if re.fullmatch(r"-?\d+", str(x))}
+        crit = set()
+        if typ != "snmp_string":
+            crit = {int(x) for x in cfg.get("crit_values") or [] if re.fullmatch(r"-?\d+", str(x))}
         vm = cfg.get("value_map") if isinstance(cfg.get("value_map"), dict) else {}
+        if typ not in (None, "snmp_string"):
+            vm = {}
         crit |= {
             int(k)
             for k, v in vm.items()

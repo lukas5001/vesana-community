@@ -18,7 +18,7 @@ from app.profile_lint import lint
 
 # 🔒 Gleicher Wert in Vesana tests/test_profile_lint_vendored.py — wer lint.py oder
 # standard_mib_types.json ändert, ändert beide Repos und beide Konstanten.
-FINGERPRINT = "57270ce17fa678a61b920f8eb7a84025eb67b0e8bae3d97ebeb8f78d1765e695"
+FINGERPRINT = "96aca35deb90bba001436d560b03bd7a6befc826887bb7bd0994773c6c05c5c0"
 
 PAKET = Path(lint.__file__).resolve().parent
 
@@ -752,3 +752,101 @@ def test_kurztext_deckelt():
     funde = [lint.Fund("fehler", "r", f"C{i}", "t") for i in range(12)]
     text = lint.kurztext(funde, grenze=3)
     assert text.startswith("C0: t; C1: t; C2: t") and text.endswith("… und 9 weitere")
+
+
+# --- Audit 12-09 (Vesana #5046–#5050) ---------------------------------------------------
+
+_MIT_AWK = pytest.mark.skipif(
+    OHNE_SHELLCHECK.awk is None, reason="weder mawk noch gawk installiert"
+)
+
+
+def _rumpf_regeln(mibs, rumpf):
+    return _regeln(_bundle([_ssh("x")], [_script("x", rumpf)]), mibs)
+
+
+@_MIT_AWK
+def test_awk_programm_mit_fuehrendem_bindestrich_ist_kein_option_5046(mibs):
+    # '-f/etc/passwd' darf nicht als Option an awk gehen (liest sonst die Datei des Prüf-Hosts)
+    fehler = [
+        f
+        for f in _funde(_bundle([_ssh("x")], [_script("x", "awk '-f/etc/passwd'\n")]), mibs)
+        if f.regel == "awk_syntax"
+    ]
+    # als Programm gelesen ist "-f/etc/passwd" ein gültiger Ausdruck; als Option hätte awk
+    # die Datei gelesen und ihren Inhalt als Syntaxfehler zurückgemeldet
+    assert fehler == []
+
+
+@_MIT_AWK
+@pytest.mark.parametrize(
+    "rumpf",
+    [
+        "awk '{print $1}' FS=':' /etc/passwd\n",
+        "awk '{print $1,$2}' OFS=',' f\n",
+        "awk '{print}' '/opt/app (old)/x.log'\n",
+        "awk -F':' '{print $1}' '/opt/a b/x.log'\n",
+        "awk -v n='a b' '{print n}' f\n",
+    ],
+)
+def test_awk_nur_das_erste_quotierte_ist_das_programm_5047(mibs, rumpf):
+    assert _rumpf_regeln(mibs, rumpf) == [], rumpf
+
+
+@_MIT_AWK
+def test_awk_programm_wird_weiter_geprueft_5047(mibs):
+    assert _rumpf_regeln(mibs, "awk -F: '{print $1' f\n") == [("fehler", "awk_syntax")]
+    assert _rumpf_regeln(mibs, "awk -v x=1 '{print $1' f\n") == [("fehler", "awk_syntax")]
+
+
+def test_python_heredoc_mit_tab_einrueckung_5048(mibs):
+    ok = "python3 <<-'EOF'\n\timport sys\n\tif True:\n\t    print(1)\n\tEOF\n"
+    assert _rumpf_regeln(mibs, ok) == []
+    # ohne "-" bleibt die Einrückung stehen und ist ein echter Fehler
+    kaputt = "python3 <<'EOF'\n\timport sys\n\tprint(1)\nEOF\n"
+    assert _rumpf_regeln(mibs, kaputt) == [("fehler", "python_syntax")]
+
+
+def test_powershell_ashashtable_nur_bei_convertfrom_json_5049(mibs):
+    gruppe = "$h = Get-Service | Group-Object -Property Status -AsHashTable -AsString\n$h.Keys\n"
+    assert _regeln(_ps(gruppe), mibs) == []
+    json_ = "$o = Get-Content x.json -Raw | ConvertFrom-Json -AsHashtable\n"
+    assert _regeln(_ps(json_), mibs) == [("fehler", "powershell_51")]
+    fortgesetzt = "$o = $t | ConvertFrom-Json `\n  -AsHashtable\n"
+    assert _regeln(_ps(fortgesetzt), mibs) == [("fehler", "powershell_51")]
+    beides = "$h = gsv | Group-Object -AsHashTable\n$o = $t | ConvertFrom-Json -AsHashtable\n"
+    assert [f.text[:7] for f in _funde(_ps(beides), mibs)] == ["Zeile 2"]
+
+
+_FAN_OID = "1.3.6.1.4.1.674.10892.5.4.700.12.1.5"
+
+
+def test_snmp_zuordnung_je_typ_lesen_5050(mibs):
+    # snmp_string liest nur value_map: ok/crit_values sind wirkungslos (Port down bleibt grün)
+    s_liste = _check(
+        "Fan", "snmp_string", {"oid": _FAN_OID + ".1", "ok_values": [3], "crit_values": [5, 6]}
+    )
+    assert _regeln(_bundle([s_liste]), mibs) == [("warnung", "snmp_zuordnung_wirkungslos")]
+    # snmp_oid (status) liest nur die Listen: value_map ist wirkungslos
+    o_karte = _check(
+        "Fan",
+        "snmp_oid",
+        {"oid": _FAN_OID + ".1", "value_type": "status", "value_map": {"3": "OK", "5": "CRITICAL"}},
+    )
+    assert ("warnung", "snmp_zuordnung_wirkungslos") in _regeln(_bundle([o_karte]), mibs)
+    # echte Zuordnung je Typ: die Enum-Prüfung greift weiter (10 failed fehlt)
+    s_karte = _check(
+        "Fan",
+        "snmp_string",
+        {"oid": _FAN_OID + ".1", "value_map": {"3": "OK", "4": "WARNING"}},
+    )
+    funde = _funde(_bundle([s_karte]), mibs)
+    assert [(f.schwere, f.regel) for f in funde] == [("warnung", "snmp_enum")]
+    # crit_values zählen bei snmp_string nicht als „kritisch zugeordnet“
+    s_gemischt = _check(
+        "Fan",
+        "snmp_string",
+        {"oid": _FAN_OID + ".1", "value_map": {"3": "OK"}, "crit_values": [10]},
+    )
+    texte = [f.text for f in _funde(_bundle([s_gemischt]), mibs) if f.regel == "snmp_enum"]
+    assert any("10 failed" in t for t in texte)

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unveröffentlicht — Profil-Prüfung: fünf Fehlalarme/Lücken (Vesana #5046–#5050)
+
+- awk-Programme werden mit `--` übergeben: ein Programmtext mit führendem `-`
+  (`-f/etc/passwd`) wird nicht mehr als Option gelesen.
+- Hinter dem awk-Programm stehende Zuweisungen (`FS=':'`) und quotierte Dateipfade
+  gelten nicht mehr als Programm.
+- Python-Here-Documents mit `<<-` und Tab-Einrückung werden wie die Shell gelesen.
+- `-AsHashtable` gilt nur bei `ConvertFrom-Json` als PowerShell-7-Parameter
+  (`Group-Object -AsHashTable` gibt es in 5.1).
+- Statuswerte werden je Check-Typ so gelesen wie im Collector (`snmp_string`: nur
+  `value_map`; `snmp_oid`/`snmp_table_state`: nur ok/warn/crit_values); Felder, die
+  der Typ nicht liest, melden `snmp_zuordnung_wirkungslos`.
+- Neuer Fingerabdruck `96aca35d…`; Kopie in Vesana `tools/hub_lint/profile_lint/`.
+
 ## 0.17.0 — Nur lesend
 
 Lukas 2026-12-08: die alte Community ist tot, Profile legt nur noch Vesana an,
