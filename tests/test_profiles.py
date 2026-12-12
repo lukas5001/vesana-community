@@ -109,6 +109,29 @@ def test_check_preview_handles_type_alias_and_bad_data() -> None:
     assert preview == [CheckPreview(name="A", check_type="http")]
 
 
+def test_check_preview_carries_security_level() -> None:
+    """Vesana #4589: die Sicherheitsstufe je Check kommt in der Vorschau mit, damit die
+    Instanz das Abzeichen schon vor der Installation zeigt. Unlesbares fällt weg."""
+    bundle = {
+        "checks": [
+            {
+                "name": "ABB",
+                "check_type": "api_script",
+                "security": {"level": "high", "reason": " Admin ohne 2FA "},
+            },
+            {"name": "Ping", "check_type": "ping"},
+            {"name": "Kaputt", "check_type": "ping", "security": {"level": "extra", "reason": "x"}},
+            {"name": "Leer", "check_type": "ping", "security": {"level": "low", "reason": "  "}},
+        ]
+    }
+    by_name = {c.name: c for c in check_preview_from_bundle(bundle)}
+    assert by_name["ABB"].security is not None
+    assert by_name["ABB"].security.model_dump() == {"level": "high", "reason": "Admin ohne 2FA"}
+    assert by_name["Ping"].security is None
+    assert by_name["Kaputt"].security is None
+    assert by_name["Leer"].security is None
+
+
 def test_check_preview_empty_for_missing_or_malformed_bundle() -> None:
     assert check_preview_from_bundle(None) == []
     assert check_preview_from_bundle({}) == []
