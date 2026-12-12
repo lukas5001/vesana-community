@@ -25,6 +25,31 @@ class CheckParam(BaseModel):
     value: str  # display value; secret values are masked to ``•••``
 
 
+# Sicherheitsstufe je Check (Vesana #4372/#4589): dieselbe Form wie im Vesana-Bundle
+# (`shared/check_security.py`): ``{"level": low|elevated|high, "reason": "..."}``.
+SECURITY_LEVELS = ("low", "elevated", "high")
+SECURITY_REASON_MAX = 500
+
+
+class CheckSecurityPreview(BaseModel):
+    level: str
+    reason: str
+
+
+def security_from_bundle(value: Any) -> CheckSecurityPreview | None:
+    """Tolerant wie Vesanas ``parse_bundle_security``: Unlesbares ⇒ ``None``."""
+    if not isinstance(value, dict):
+        return None
+    level = value.get("level")
+    reason = value.get("reason")
+    if level not in SECURITY_LEVELS or not isinstance(reason, str):
+        return None
+    reason = reason.strip()
+    if not reason or len(reason) > SECURITY_REASON_MAX:
+        return None
+    return CheckSecurityPreview(level=level, reason=reason)
+
+
 class CheckPreview(BaseModel):
     """A single check on a profile — like viewing a service in the Vesana app.
 
@@ -39,6 +64,9 @@ class CheckPreview(BaseModel):
     check_type: str
     description: str | None = None
     settings: list[CheckParam] = Field(default_factory=list)
+    # Sicherheitsstufe des Checks (None = nichts zu sagen) — die Vesana-Instanz zeigt
+    # damit das Abzeichen schon vor der Installation (#4589).
+    security: CheckSecurityPreview | None = None
 
 
 class VersionSummary(BaseModel):
@@ -282,6 +310,7 @@ def check_preview_from_bundle(bundle: dict[str, Any] | None) -> list[CheckPrevie
                 check_type=check_type,
                 description=(desc.strip() if isinstance(desc, str) and desc.strip() else None),
                 settings=_collect_settings(check, config),
+                security=security_from_bundle(check.get("security")),
             )
         )
     return preview

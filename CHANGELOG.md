@@ -1,5 +1,11 @@
 # Changelog
 
+## Unveröffentlicht — Sicherheitsstufe in der Check-Vorschau (Vesana #4589)
+
+- `check_preview` liefert je Check die Sicherheitsstufe (`security: {level, reason}`)
+  aus dem Bundle mit. Vesana zeigt damit das Abzeichen schon bei einem noch nicht
+  installierten Bibliotheksprofil. Unlesbare Angaben fallen weg wie beim Import in Vesana.
+
 ## Unveröffentlicht — Profil-Prüfung: fünf Fehlalarme/Lücken (Vesana #5046–#5050)
 
 - awk-Programme werden mit `--` übergeben: ein Programmtext mit führendem `-`
