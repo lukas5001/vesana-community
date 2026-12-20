@@ -713,9 +713,45 @@ def _asht_ist_json(code: str, m: re.Match[str]) -> bool:
     Pipeline-Stufe, als Splat-Schlüssel (kein ``-`` davor) das ganze Script."""
     if code[m.start() - 1 : m.start()] != "-":
         return bool(re.search(r"(?i)ConvertFrom-Json", code))
-    von = max(code.rfind(t, 0, m.start()) for t in ("|", ";", "\n", "(", "{")) + 1
-    enden = [i for i in (code.find(t, m.end()) for t in ("|", ";", "\n", ")", "}")) if i >= 0]
-    return bool(re.search(r"(?i)ConvertFrom-Json", code[von : min(enden) if enden else len(code)]))
+    return bool(re.search(r"(?i)ConvertFrom-Json", _stufe_auf_ebene(code, m.start(), m.end())))
+
+
+def _stufe_auf_ebene(code: str, von: int, bis: int) -> str:
+    """Text der Pipeline-Stufe um ``code[von:bis]`` auf DERSELBEN Klammer-Ebene (#5726).
+
+    ``(`` öffnet in PowerShell auch Argument-Ausdrücke (``-InputObject (Get-Content $f -Raw)``) —
+    eingeschlossene Klammern werden übersprungen statt als Stufengrenze zu gelten.
+    Grenzen: ``|``, ``;``, Zeilenende auf derselben Ebene und die umschließende
+    ``(``/``{``-Klammer."""
+    links, tiefe, i = [], 0, von - 1
+    while i >= 0:
+        c = code[i]
+        if c in ")}":
+            tiefe += 1
+        elif c in "({":
+            if tiefe == 0:
+                break
+            tiefe -= 1
+        elif tiefe == 0 and c in "|;\n":
+            break
+        elif tiefe == 0:
+            links.append(c)
+        i -= 1
+    rechts, tiefe, i = [], 0, bis
+    while i < len(code):
+        c = code[i]
+        if c in "({":
+            tiefe += 1
+        elif c in ")}":
+            if tiefe == 0:
+                break
+            tiefe -= 1
+        elif tiefe == 0 and c in "|;\n":
+            break
+        elif tiefe == 0:
+            rechts.append(c)
+        i += 1
+    return "".join(reversed(links)) + code[von:bis] + "".join(rechts)
 
 
 def _powershell_regeln(rumpf: str, ziel_51: bool) -> list[tuple[str, str, str]]:
