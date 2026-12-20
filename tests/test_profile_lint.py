@@ -18,7 +18,7 @@ from app.profile_lint import lint
 
 # 🔒 Gleicher Wert in Vesana tests/test_profile_lint_vendored.py — wer lint.py oder
 # standard_mib_types.json ändert, ändert beide Repos und beide Konstanten.
-FINGERPRINT = "96aca35deb90bba001436d560b03bd7a6befc826887bb7bd0994773c6c05c5c0"
+FINGERPRINT = "948c7d4f511d5c089b08a6bcebfe857e6734151e582eb49a86b1dbc6921b45ff"
 
 PAKET = Path(lint.__file__).resolve().parent
 
@@ -816,6 +816,18 @@ def test_powershell_ashashtable_nur_bei_convertfrom_json_5049(mibs):
     assert _regeln(_ps(fortgesetzt), mibs) == [("fehler", "powershell_51")]
     beides = "$h = gsv | Group-Object -AsHashTable\n$o = $t | ConvertFrom-Json -AsHashtable\n"
     assert [f.text[:7] for f in _funde(_ps(beides), mibs)] == ["Zeile 2"]
+
+
+def test_powershell_ashashtable_hinter_klammer_argument_5726(mibs):
+    """Vesana #5726: `(` eines Argument-Ausdrucks ist keine Grenze der Pipeline-Stufe."""
+    for code in (
+        "$h = ConvertFrom-Json -InputObject (Get-Content $f -Raw) -AsHashtable\n",
+        "$j = ConvertFrom-Json ($s) -AsHashtable\n",
+        "$o = $s | ConvertFrom-Json -Depth ([int]5) -AsHashtable\n",
+    ):
+        assert _regeln(_ps(code), mibs) == [("fehler", "powershell_51")], code
+    erlaubt = "$g = Group-Object -InputObject (ConvertFrom-Json $s) -AsHashtable\n"
+    assert _regeln(_ps(erlaubt), mibs) == []
 
 
 _FAN_OID = "1.3.6.1.4.1.674.10892.5.4.700.12.1.5"
