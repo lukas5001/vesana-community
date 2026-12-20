@@ -18,7 +18,7 @@ from app.profile_lint import lint
 
 # 🔒 Gleicher Wert in Vesana tests/test_profile_lint_vendored.py — wer lint.py oder
 # standard_mib_types.json ändert, ändert beide Repos und beide Konstanten.
-FINGERPRINT = "948c7d4f511d5c089b08a6bcebfe857e6734151e582eb49a86b1dbc6921b45ff"
+FINGERPRINT = "b2cdb6408d0dfbcbfd954ed205fc69612a2f2a2f7a241fc47fdb8bdc7e11dc06"
 
 PAKET = Path(lint.__file__).resolve().parent
 

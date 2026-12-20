@@ -720,8 +720,9 @@ def _stufe_auf_ebene(code: str, von: int, bis: int) -> str:
     """Text der Pipeline-Stufe um ``code[von:bis]`` auf DERSELBEN Klammer-Ebene (#5726).
 
     ``(`` öffnet in PowerShell auch Argument-Ausdrücke (``-InputObject (Get-Content $f -Raw)``) —
-    eingeschlossene Klammern werden übersprungen statt als Stufengrenze zu gelten. Grenzen: ``|``, ``;``,
-    Zeilenende auf derselben Ebene und die umschließende ``(``/``{``-Klammer."""
+    eingeschlossene Klammern werden übersprungen statt als Stufengrenze zu gelten.
+    Grenzen: ``|``, ``;``, Zeilenende auf derselben Ebene und die umschließende
+    ``(``/``{``-Klammer."""
     links, tiefe, i = [], 0, von - 1
     while i >= 0:
         c = code[i]
